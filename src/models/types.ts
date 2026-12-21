@@ -384,8 +384,8 @@ export interface RichNewsArticle {
   event?: CorporateEvent | null;
   /**
    * AlphAI's structured earnings read — `news.get` only, and only on a major
-   * ticker's earnings filing whose figures cleared the cross-check against the
-   * filing text. `null` on every other article: check before use.
+   * ticker's earnings filing. Check `numbers_verified_from_document` before
+   * using the figures. `null` on every other article.
    */
   earnings?: EarningsReport | null;
   /**
@@ -614,8 +614,9 @@ export interface Quote {
 /**
  * AlphAI's structured read of an earnings release, produced from the
  * company's own SEC filing — an 8-K item 2.02 for US filers, a 6-K earnings
- * release for foreign private issuers — with every figure checked against the
- * filing text. Consensus estimates and price targets are deliberately absent.
+ * release for foreign private issuers. If `numbers_verified_from_document` is
+ * false, check the figures and units against the filing. Consensus estimates
+ * and price targets are omitted.
  */
 export interface EarningsReport {
   company: string;
