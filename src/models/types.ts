@@ -340,11 +340,29 @@ export interface CorporateEvent {
   also: CorporateSecondaryEvent[];
 }
 
+/** How a ticker requested on the feed or brief matched a published tag. */
+export interface ListingMatch {
+  /** Requested symbol in uppercase, e.g. SAP.DE. */
+  requested_ticker: string;
+  /** Original article tag, e.g. SAP. */
+  matched_ticker: string;
+  /** Exchange of the matched security, e.g. NYSE. */
+  exchange: string;
+  /** Type of the matched security, e.g. ADR. */
+  instrument: string;
+}
+
 export interface RichNewsArticle {
   /** Search endpoint only. */
   search_match?: import("./search").SearchMatch | null;
   original: OriginalArticle;
   enrichment: EnrichedArticle;
+  /**
+   * Present when a local symbol matches a verified US listing in the feed.
+   * Includes direct matches for the same pair. The tags in `enrichment.tickers`
+   * stay as published.
+   */
+  listing_matches?: ListingMatch[];
   /**
    * Structured Form 4 event block — on Form 4 rows of `news.insider` and
    * `news.get`; absent/null elsewhere.
@@ -389,9 +407,8 @@ export interface NewsPage {
   /** Opaque cursor for the next page, or `null` at the end of the feed. */
   next_cursor: string | null;
   /**
-   * Set only when `symbol` named a stock/ETF whose bare string also names an
-   * active cryptocurrency (`BTC` is a Grayscale ETF): one sentence naming the
-   * coin ticker to request (`BTC-USD`). The page still serves the equity.
+   * How the feed read `symbol`, including verified US listings, share-class
+   * spellings, unknown symbols and stock/crypto collisions such as BTC.
    */
   symbol_note?: string | null;
 }
@@ -723,7 +740,7 @@ export type DateBound = string | Date;
 export interface NewsListOptions extends RequestOptions {
   /** Opaque pagination cursor from a previous page's `next_cursor`. */
   cursor?: string;
-  /** Restrict to a single ticker. */
+  /** Company news for one symbol. See `symbol_note` and each article's `listing_matches`. */
   symbol?: string;
   /** Include only these categories (OR-matched). */
   category?: CategoryFilter;

@@ -1,4 +1,4 @@
-import type { RequestOptions } from "./types";
+import type { ListingMatch, RequestOptions } from "./types";
 /** Public Brief responses. Dates remain ISO strings; nullable metrics stay null. */
 
 export interface BriefSignal {
@@ -17,6 +17,12 @@ export interface BriefEvent {
   source_type: string;
   time_published: string;
   matched_tickers: string[];
+  /**
+   * Present when a local ticker matched a verified US tag in this story.
+   * Matches may span articles. `matched_tickers` and `signals` keep their
+   * original tags even when you request both listings.
+   */
+  listing_matches?: ListingMatch[];
   category: string;
   relevance_score: number;
   information_novelty: number | null;

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Exported `ListingMatch` and typed optional `listing_matches` on
+  `RichNewsArticle` and `BriefEvent`. Use it to see which listing matched a
+  request for `SAP.DE` or `ASML.AS` in the feed or brief.
+
 ## [0.11.0] - 2026-11-13
 
 ### Added

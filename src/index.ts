@@ -68,6 +68,7 @@ export type {
   KeyEntity,
   KeyMetric,
   LatestEarningsPointer,
+  ListingMatch,
   NewsContextEnhancement,
   NewsIterateOptions,
   NewsListOptions,

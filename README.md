@@ -107,6 +107,27 @@ const article = await client.news.get("a1b2c3d4e5f60718");
 const related = await client.news.related("a1b2c3d4e5f60718");
 ```
 
+### Company news across listings
+
+For `news.list`, `news.iterate` and `news.brief`, a request for `SAP.DE` can
+also match `SAP` (NYSE ADR), and `ASML.AS` can match `ASML` (Nasdaq registered
+ordinary share). These links work in one direction. Check the original listing
+before applying an analyst target, dividend or split to a holding.
+
+```ts
+const page = await client.news.list({ symbol: "SAP.DE" });
+if (page.symbol_note) console.log(page.symbol_note);
+for (const article of page.results) {
+  for (const match of article.listing_matches ?? []) {
+    console.log(match.requested_ticker, match.matched_ticker, match.exchange, match.instrument);
+  }
+}
+```
+
+In a brief, asking for both listings returns one event with both match
+reasons in `listing_matches`. The original symbols stay in `matched_tickers`
+and `signals`. The US listing contributes earnings dates only if you request it.
+
 ### Symbols
 
 ```ts
