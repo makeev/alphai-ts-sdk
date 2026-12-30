@@ -23,6 +23,17 @@ describe("stories endpoints", () => {
     expect(["published", "stale", "preparing"]).toContain(top.results[0].summary_state);
   });
 
+  it("types main_tickers next to tickers", async () => {
+    const [lead, ...rest] = storiesTop.results;
+    const card = { ...lead, main_tickers: ["RBLX"], tickers: ["RBLX", "GM"] };
+    const body = { ...storiesTop, results: [card, ...rest] };
+    const client = makeClient(mockFetch(() => jsonResponse(body)));
+
+    const main: string[] = (await client.stories.top()).results[0].main_tickers;
+
+    expect(main).toEqual(["RBLX"]);
+  });
+
   it("sends page_size and cursor on list, and iter follows next_cursor", async () => {
     const last = { results: storiesPage.results.slice(0, 1), next_cursor: null };
     const fetch = mockFetch((_url, _init, call) => jsonResponse(call === 1 ? storiesPage : last));

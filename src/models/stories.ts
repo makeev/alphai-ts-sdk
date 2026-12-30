@@ -32,7 +32,16 @@ export interface StoryCard {
    */
   importance: number;
   category: string;
+  /**
+   * `main_tickers` first, then every other ticker the articles are tagged with,
+   * A–Z, 20 at most. One tag on one article is enough: match watchlists on it.
+   */
   tickers: string[];
+  /**
+   * The tickers the summary covers, in its order — the companies to show for the
+   * story. Empty while `preparing` and when the summary covers no ticker.
+   */
+  main_tickers: string[];
   /** Distinct publishers — always 2 or more. */
   publishers: number;
   /** Visible articles in the story, reprints included. */
