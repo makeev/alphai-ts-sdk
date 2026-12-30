@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
 ### Added
 - `main_tickers` on `StoryCard` and `Story`: the tickers the story's summary
   covers (API 1.73.0). `tickers` starts with them and also lists every other
