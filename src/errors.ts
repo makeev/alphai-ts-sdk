@@ -9,14 +9,14 @@
  * │   ├── AuthenticationError  (401)
  * │   ├── PermissionDeniedError(403)
  * │   ├── NotFoundError        (404)
- * │   ├── ConflictError        (409)   restart a new Radar scan without a cursor
+ * │   ├── ConflictError        (409)   resume a delta scan or restart Radar
  * │   ├── RateLimitError       (429)   .retryAfter / .limit / .remaining / .reset
  * │   └── ServerError          (>=500)
  * └── MissingAPIKeyError               no apiKey and no ALPHAI_API_KEY
  * ```
  */
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -93,16 +93,9 @@ export class BadRequestError extends AlphaAIAPIError {
   /**
    * Per-field validation messages from `extra.fields`, when present.
    *
-   * The API sends that key in two shapes, both normalised here:
-   * an **array** of validator entries (`{loc: ["skip"], msg: …}`) for an unknown
-   * or ill-typed query parameter — the common case — and a **record** of
-   * `{field: messages}` for a field rejected inside a view (a malformed `cursor`).
-   * Releases before 0.4.1 understood only the record, so the array shape left
-   * `fields` undefined.
-   *
-   * A rule about a combination of parameters names no single one (its `loc` is
-   * empty, as for `eventType` next to `sort: "ingested"`); its message is filed
-   * under the key `_`. Releases before 0.11.0 filed it under an empty string.
+   * Each field can have one message or an array. Validator entries use
+   * `loc` and `msg`. Plain messages and entries with an empty location go
+   * under `_`. Each value in `fields` is an array of complete messages.
    */
   readonly fields?: Record<string, string[]>;
 
@@ -118,18 +111,24 @@ export class BadRequestError extends AlphaAIAPIError {
     if (isRecord(args.extra)) {
       const raw = args.extra.fields;
       if (isRecord(raw)) {
-        this.fields = raw as Record<string, string[]>;
+        this.fields = Object.fromEntries(
+          Object.entries(raw).map(([field, value]) => [
+            field,
+            Array.isArray(value) ? value.map(String) : [String(value)],
+          ]),
+        );
       } else if (Array.isArray(raw)) {
-        const normalised: Record<string, string[]> = {};
+        const messages = new Map<string, string[]>();
         for (const entry of raw) {
-          if (!isRecord(entry)) continue;
-          const loc = entry.loc;
+          if (typeof entry !== "string" && !isRecord(entry)) continue;
+          const loc = typeof entry === "string" ? [] : entry.loc;
           const key = Array.isArray(loc) && loc.length > 0 ? loc.map(String).join(".") : "_";
-          const messages = normalised[key] ?? [];
-          messages.push(String(entry.msg ?? ""));
-          normalised[key] = messages;
+          const text = typeof entry === "string" ? entry : String(entry.msg ?? "");
+          const existing = messages.get(key);
+          if (existing) existing.push(text);
+          else messages.set(key, [text]);
         }
-        this.fields = normalised;
+        this.fields = Object.fromEntries(messages);
       }
       const allowed = args.extra.allowed_params;
       if (Array.isArray(allowed)) {
@@ -163,7 +162,10 @@ export class NotFoundError extends AlphaAIAPIError {
   }
 }
 
-/** 409 — the cursor context changed or its snapshot expired; start a new scan. */
+/**
+ * 409 — for `delta_scan_incomplete`, continue from `extra.next_cursor` with
+ * unchanged filters and sort. Start a fresh scan for a Radar conflict.
+ */
 export class ConflictError extends AlphaAIAPIError {
   constructor(args: APIErrorArgs) {
     super(args);

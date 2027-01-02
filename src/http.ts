@@ -1,5 +1,5 @@
 import type { ResolvedConfig } from "./config";
-import { AlphaAIConnectionError, AlphaAIError, createAPIError } from "./errors";
+import { AlphaAIConnectionError, AlphaAIError, createAPIError, isRecord } from "./errors";
 import type { RateLimit } from "./models/types";
 
 /** A query parameter value. Arrays are serialized as repeated params. */
@@ -29,21 +29,20 @@ export class HttpClient {
   }
 
   /** GET `path` and resolve to the parsed JSON body (`null` on a 204). */
-  async request<T>(path: string, config: RequestConfig = {}): Promise<T> {
-    const response = await this.send(path, config);
-    if (response.status === 204) {
+  request<T>(path: string, config: RequestConfig = {}): Promise<T> {
+    return this.send(path, config, async (response) => {
       // Documented "nothing here yet" (e.g. /earnings/latest/ before a read exists).
-      drain(response);
-      return null as T;
-    }
-    return (await parseBody(response)) as T;
+      if (response.status === 204) return null as T;
+      return (await parseBody(response)) as T;
+    });
   }
 
-  /**
-   * GET `path` with retries and resolve to the first non-error `Response`,
-   * body unread. A final error status rejects with its typed error.
-   */
-  async send(path: string, config: RequestConfig = {}): Promise<Response> {
+  /** Keep each attempt alive until the JSON or CSV body has been consumed. */
+  async send<T>(
+    path: string,
+    config: RequestConfig,
+    read: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const url = buildURL(this.cfg.baseURL, path, config.query);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.cfg.apiKey}`,
@@ -59,48 +58,32 @@ export class HttpClient {
         throw new AlphaAIConnectionError("Request aborted", { cause: userSignal.reason });
       }
 
-      const timeoutController = new AbortController();
-      const state = { timedOut: false };
-      const timer = setTimeout(() => {
-        state.timedOut = true;
-        timeoutController.abort();
-      }, timeout);
-      const signal = combineSignals(timeoutController.signal, userSignal);
-
-      let response: Response;
+      const canRetry = attempt < maxRetries;
+      const controller = new AbortController();
+      const abort = () => controller.abort(userSignal?.reason);
+      userSignal?.addEventListener("abort", abort, { once: true });
+      const timer = setTimeout(() => controller.abort(), timeout);
+      let delay: number;
       try {
-        response = await fetchImpl(url, { method: "GET", headers, signal });
-      } catch (err) {
-        clearTimeout(timer);
-        // A user-initiated abort is final — never retry it.
-        if (userSignal?.aborted) {
-          throw new AlphaAIConnectionError("Request aborted", { cause: userSignal.reason });
+        const response = await fetchImpl(url, {
+          method: "GET",
+          headers,
+          signal: controller.signal,
+        });
+        const rateLimit = parseRateLimit(response.headers);
+        if (rateLimit) this.lastRateLimit = rateLimit;
+
+        // Await here so finally cannot clear the deadline at the headers.
+        if (response.ok) return await read(response);
+        const retryable = response.status === 429 || response.status >= 500;
+        if (!retryable || !canRetry) {
+          throw await buildError(response, rateLimit, controller.signal);
         }
-        const reason = state.timedOut
-          ? `Request timed out after ${timeout}ms`
-          : "Network request failed";
-        if (attempt < maxRetries) {
-          const delay = backoffDelay(attempt, backoffFactor);
-          this.logRetryWait(path, delay, attempt + 1, `connection error (${reason})`, []);
-          await sleep(delay);
-          attempt++;
-          continue;
-        }
-        throw new AlphaAIConnectionError(reason, { cause: err });
-      }
-      clearTimeout(timer);
 
-      const rateLimit = parseRateLimit(response.headers);
-      if (rateLimit) this.lastRateLimit = rateLimit;
-
-      if (response.ok) return response;
-
-      const retryable = response.status === 429 || response.status >= 500;
-      if (retryable && attempt < maxRetries) {
         // Honor Retry-After on any retryable status (a 503 from a cold cache
         // sends one too), capped by maxRetryAfter; otherwise jittered backoff.
         const retryAfter = parseRetryAfter(response.headers);
-        const delay =
+        delay =
           retryAfter !== null
             ? Math.min(retryAfter, maxRetryAfter) * 1000
             : backoffDelay(attempt, backoffFactor);
@@ -122,12 +105,24 @@ export class HttpClient {
             : `HTTP ${response.status} (server error)`;
         this.logRetryWait(path, delay, attempt + 1, cause, notes);
         drain(response);
-        await sleep(delay);
-        attempt++;
-        continue;
+      } catch (err) {
+        if (userSignal?.aborted) {
+          throw new AlphaAIConnectionError("Request aborted", { cause: userSignal.reason });
+        }
+        // Typed HTTP and parse errors are final. Only transport failures can retry.
+        if (err instanceof AlphaAIError) throw err;
+        const reason = controller.signal.aborted
+          ? `Request timed out after ${timeout}ms`
+          : "Network request failed";
+        if (!canRetry) throw new AlphaAIConnectionError(reason, { cause: err });
+        delay = backoffDelay(attempt, backoffFactor);
+        this.logRetryWait(path, delay, attempt + 1, `connection error (${reason})`, []);
+      } finally {
+        clearTimeout(timer);
+        userSignal?.removeEventListener("abort", abort);
       }
-
-      throw await buildError(response, rateLimit);
+      await sleep(delay, userSignal);
+      attempt++;
     }
   }
 
@@ -216,10 +211,6 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function pickMessage(parsed: unknown, text: string, response: Response): string {
   if (isRecord(parsed)) {
     if (typeof parsed.message === "string" && parsed.message) return parsed.message;
@@ -230,12 +221,15 @@ function pickMessage(parsed: unknown, text: string, response: Response): string 
   return `HTTP ${response.status}`;
 }
 
-async function buildError(response: Response, rateLimit: RateLimit | null) {
+async function buildError(response: Response, rateLimit: RateLimit | null, signal: AbortSignal) {
   let text = "";
+  let timedOut = false;
   try {
     text = await response.text();
   } catch {
-    text = "";
+    // Keep the status and headers even when the diagnostic body cannot be read.
+    // The caller handles explicit cancellation before surfacing this HTTP error.
+    timedOut = signal.aborted;
   }
   let parsed: unknown;
   try {
@@ -246,7 +240,9 @@ async function buildError(response: Response, rateLimit: RateLimit | null) {
 
   return createAPIError({
     status: response.status,
-    message: pickMessage(parsed, text, response),
+    message: timedOut
+      ? `HTTP ${response.status}: reading the error body timed out`
+      : pickMessage(parsed, text, response),
     body: parsed ?? (text || undefined),
     extra: isRecord(parsed) ? parsed.extra : undefined,
     retryAfter: parseRetryAfter(response.headers),
@@ -264,29 +260,23 @@ function drain(response: Response): void {
   }
 }
 
-/** Combine the timeout signal with an optional user signal (Node 18 compatible). */
-function combineSignals(primary: AbortSignal, secondary?: AbortSignal): AbortSignal {
-  if (!secondary) return primary;
-  const controller = new AbortController();
-  if (primary.aborted) {
-    controller.abort(primary.reason);
-    return controller.signal;
-  }
-  if (secondary.aborted) {
-    controller.abort(secondary.reason);
-    return controller.signal;
-  }
-  primary.addEventListener("abort", () => controller.abort(primary.reason), { once: true });
-  secondary.addEventListener("abort", () => controller.abort(secondary.reason), { once: true });
-  return controller.signal;
-}
-
 /** Exponential backoff with full jitter, in milliseconds. */
 function backoffDelay(attempt: number, backoffFactor: number): number {
   const base = backoffFactor * 2 ** attempt; // seconds
   return Math.random() * base * 1000;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(new AlphaAIConnectionError("Request aborted", { cause: signal?.reason }));
+    }
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  });
 }

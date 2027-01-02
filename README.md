@@ -482,6 +482,12 @@ for await (const article of client.news.iterate({ symbol: "AAPL", maxItems: 50 }
 Cursors are opaque — never build or parse them; pass `page.next_cursor` straight back
 in as `cursor` to fetch the next page manually.
 
+Set `maxItems` or `maxPages` to a non-negative integer to limit the scan.
+Zero skips the request. A published page can be empty and still have a next
+cursor, so use `maxPages` to bound requests even on sparse feeds. If the
+server repeats the current cursor, iteration ends after that page. A longer
+cycle such as `A → B → A` raises `AlphaAIError` before fetching `A` again.
+
 ### Polling for what is new (`sort: "ingested"`)
 
 Articles reach the feed after their publish time, so a poller that tracks
@@ -521,10 +527,15 @@ narrow the stream (`minRelevance`, `symbol`, `category`) until a single poll
 covers a single interval, and remember that the per-day call cap bounds how much
 of the feed a plan can drain at all.
 
-On Free and Basic the archive horizon applies to where a poll *resumes*, so a
-cursor left unused for longer than your window comes back `403`
-(`extra.reason === "archive_horizon"`). Poll on your plan's cadence and you will
-not see it; Pro has no window.
+The archive limit applies to the position where a poll resumes. Free includes
+30 days, Basic 90 days and Pro 180 days. A position outside the window returns
+HTTP 403 with `extra.reason` set to `archive_horizon`.
+
+A JSON poll can raise `ConflictError` (409) with `extra.reason` set to
+`delta_scan_incomplete` when the server reaches its scan limit. Continue from
+`extra.next_cursor` with the same filters and sort. Check that `extra` is an
+object and the token is a string before passing it as `cursor` to `news.list()`
+or `news.insider()` with `sort: "ingested"`.
 
 ## Multi-ticker Brief and Radar
 
@@ -599,6 +610,7 @@ Every non-2xx response is mapped to a typed error. All extend `AlphaAIError`.
 | `AuthenticationError` | 401 | — |
 | `PermissionDeniedError` | 403 | — |
 | `NotFoundError` | 404 | — |
+| `ConflictError` | 409 | Resume an incomplete delta scan from `extra.next_cursor`, or start a fresh Radar scan |
 | `RateLimitError` | 429 | `.retryAfter`, `.limit`, `.remaining`, `.reset` |
 | `ServerError` | ≥500 | — |
 | `AlphaAIAPIError` | other non-2xx | `.status`, `.body`, `.extra` (base for the above) |
@@ -632,10 +644,13 @@ one, and its message is filed under `_`.
 ## Retries
 
 Idempotent GETs are retried automatically on **429**, **5xx**, and network errors —
-`maxRetries` times (default **2**) with exponential backoff and full jitter,
+`maxRetries` times (a non-negative safe integer, default **2**) with exponential backoff and full jitter,
 honoring a `Retry-After` header when the response has one (capped by
-`maxRetryAfter`, default 60s). Each request has a timeout (default **30s**)
-enforced with `AbortController`.
+`maxRetryAfter`, default 60s). Each attempt has a timeout (default **30s**)
+that includes reading the response body. If the error body times out after an
+HTTP error status arrives, the SDK keeps the typed HTTP error and any rate
+limit headers. Aborting the request also interrupts a retry wait and raises
+`AlphaAIConnectionError`.
 
 Every wait before a retry is reported through `logger` (default `console`), so a
 client sleeping on a 429 never looks hung:

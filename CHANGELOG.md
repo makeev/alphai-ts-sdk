@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Page responses must include both `results` and `next_cursor`. Use
+  `next_cursor: null` on the last published page in mocks. Malformed pages
+  and multi-cursor cycles raise `AlphaAIError`.
+- Iteration limits must be non-negative integers. Validation happens when
+  iteration begins. A zero limit skips the first request. The constructor
+  rejects invalid `maxRetries` values with a `RangeError`.
+- Each attempt's timeout includes reading the response body. An interrupted
+  successful GET can retry within the configured budget.
+
+### Fixed
+- News, insider trades, clusters, stories and story materials stop before
+  fetching a repeated cursor.
+- HTTP 400 field errors keep lists of complete messages, including messages
+  without a field name.
+- Slow error bodies retain the HTTP status and rate limit information.
+  Cancellation interrupts retry waits and releases the caller's abort listeners.
+- Document delta scan continuation on HTTP 409 and the Pro archive limit.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added

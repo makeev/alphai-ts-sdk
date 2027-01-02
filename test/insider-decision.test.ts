@@ -82,7 +82,7 @@ describe("decision filter on the insider feed", () => {
   });
 
   it("combines with is10b5_1, sort: ingested and the other filters", async () => {
-    const fetchImpl = mockFetch(emptyPage);
+    const fetchImpl = mockFetch(() => jsonResponse({ results: [], next_cursor: "head" }));
     const client = makeClient(fetchImpl);
     await client.news.insider({
       decision: "discretionary",

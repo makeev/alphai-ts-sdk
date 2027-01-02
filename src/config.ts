@@ -27,7 +27,7 @@ export interface AlphaAIOptions {
   baseURL?: string;
   /** Per-request timeout in milliseconds. Defaults to `30000`. */
   timeout?: number;
-  /** Maximum retry attempts on 429/5xx/network errors. Defaults to `2`. */
+  /** Maximum retries on 429/5xx/network errors. A non-negative safe integer, default `2`. */
   maxRetries?: number;
   /** Base for exponential backoff, in seconds. Defaults to `0.5`. */
   backoffFactor?: number;
@@ -105,6 +105,10 @@ export function resolveConfig(options: AlphaAIOptions = {}): ResolvedConfig {
     throw new MissingAPIKeyError();
   }
 
+  const maxRetries = options.maxRetries ?? 2;
+  if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+    throw new RangeError("maxRetries must be a non-negative safe integer");
+  }
   const fetchImpl = resolveFetch(options.fetch);
   if (!fetchImpl) {
     throw new AlphaAIError(
@@ -116,7 +120,7 @@ export function resolveConfig(options: AlphaAIOptions = {}): ResolvedConfig {
     apiKey,
     baseURL: stripTrailingSlash(options.baseURL ?? DEFAULT_BASE_URL),
     timeout: options.timeout ?? 30_000,
-    maxRetries: options.maxRetries ?? 2,
+    maxRetries,
     backoffFactor: options.backoffFactor ?? 0.5,
     maxRetryAfter: options.maxRetryAfter ?? 60,
     fetch: fetchImpl,

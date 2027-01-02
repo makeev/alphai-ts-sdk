@@ -58,7 +58,7 @@ describe("query param serialization", () => {
   });
 
   it("sends sort verbatim on the feed route", async () => {
-    const fetchImpl = mockFetch(emptyPage);
+    const fetchImpl = mockFetch(() => jsonResponse({ results: [], next_cursor: "head" }));
     const client = makeClient(fetchImpl);
 
     await client.news.list({ sort: "ingested" });

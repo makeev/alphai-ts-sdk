@@ -1,3 +1,4 @@
+import { AlphaAIError } from "../errors";
 import type { HttpClient } from "../http";
 import type {
   GetStoryOptions,
@@ -12,7 +13,7 @@ import type {
   TopStories,
 } from "../models/stories";
 import type { RequestOptions } from "../models/types";
-import { paginate } from "../pagination";
+import { checkedPage, paginate } from "../pagination";
 
 function checkPageSize(method: string, pageSize: number | undefined): void {
   if (pageSize !== undefined && !(Number.isInteger(pageSize) && pageSize >= 1 && pageSize <= 50)) {
@@ -53,10 +54,18 @@ export class StoriesResource {
    */
   list(options: StoriesPageOptions = {}): Promise<StoriesPage> {
     checkPageSize("list", options.pageSize);
-    return this.http.request<StoriesPage>("/api/stories/", {
-      query: { cursor: options.cursor, page_size: options.pageSize },
-      signal: options.signal,
-    });
+    return this.http
+      .request<StoriesPage>("/api/stories/", {
+        query: { cursor: options.cursor, page_size: options.pageSize },
+        signal: options.signal,
+      })
+      .then((page) => {
+        checkedPage(page);
+        if (page.results.some((row) => typeof row?.story_id !== "string")) {
+          throw new AlphaAIError("Expected story_id in story result");
+        }
+        return page;
+      });
   }
 
   /** Auto-paginate {@link list}, newest first. */
@@ -102,10 +111,21 @@ export class StoriesResource {
    */
   materials(storyId: string, options: StoriesPageOptions = {}): Promise<StoryMaterialsPage> {
     checkPageSize("materials", options.pageSize);
-    return this.http.request<StoryMaterialsPage>(storyPath("materials", storyId, "materials/"), {
-      query: { cursor: options.cursor, page_size: options.pageSize },
-      signal: options.signal,
-    });
+    return this.http
+      .request<StoryMaterialsPage>(storyPath("materials", storyId, "materials/"), {
+        query: { cursor: options.cursor, page_size: options.pageSize },
+        signal: options.signal,
+      })
+      .then((page) => {
+        checkedPage(page);
+        if (
+          typeof page.story_id !== "string" ||
+          page.results.some((row) => typeof row?.uid !== "string")
+        ) {
+          throw new AlphaAIError("Expected a story_id and a uid for each material");
+        }
+        return page;
+      });
   }
 
   /** Every article behind a story, oldest first, across pages. */

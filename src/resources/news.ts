@@ -1,4 +1,4 @@
-import { AlphaAIError } from "../errors";
+import { AlphaAIError, isRecord } from "../errors";
 import type { HttpClient, QueryParams } from "../http";
 import type { NewsBrief, NewsBriefOptions } from "../models/brief";
 import type {
@@ -21,7 +21,7 @@ import type {
   RequestOptions,
   RichNewsArticle,
 } from "../models/types";
-import { paginate } from "../pagination";
+import { checkedPage, paginate } from "../pagination";
 import { integerRange, tickerCSV } from "./snapshot-params";
 
 /**
@@ -64,6 +64,19 @@ function newsQuery(options: NewsListOptions): QueryParams {
     item: options.item,
     event_type: normalizeCategories(options.eventType),
   };
+}
+
+function checkedNewsPage(page: NewsPage, ingested: boolean): NewsPage {
+  checkedPage(page);
+  if (ingested && !page.next_cursor) {
+    throw new AlphaAIError("Expected a non-empty next_cursor for ingested news");
+  }
+  for (const row of page.results) {
+    if (typeof row?.original?.uid !== "string" || !isRecord(row.enrichment)) {
+      throw new AlphaAIError("Expected original.uid and enrichment in news result");
+    }
+  }
+  return page;
 }
 
 function insiderQuery(options: InsiderListOptions): QueryParams {
@@ -187,10 +200,10 @@ export class NewsResource {
    * (`BadRequestError`).
    */
   list(options: NewsListOptions = {}): Promise<NewsPage> {
-    return this.http.request<NewsPage>("/api/news/", {
-      query: newsQuery(options),
-      signal: options.signal,
-    });
+    const query = newsQuery(options);
+    return this.http
+      .request<NewsPage>("/api/news/", { query, signal: options.signal })
+      .then((page) => checkedNewsPage(page, query.sort === "ingested"));
   }
 
   /**
@@ -237,10 +250,10 @@ export class NewsResource {
    * sales and exercise covers.
    */
   insider(options: InsiderListOptions = {}): Promise<NewsPage> {
-    return this.http.request<NewsPage>("/api/news/insider/", {
-      query: insiderQuery(options),
-      signal: options.signal,
-    });
+    const query = insiderQuery(options);
+    return this.http
+      .request<NewsPage>("/api/news/insider/", { query, signal: options.signal })
+      .then((page) => checkedNewsPage(page, query.sort === "ingested"));
   }
 
   /**
@@ -259,12 +272,15 @@ export class NewsResource {
    * API appends later arrive without an SDK update.
    */
   async insiderCsv(options: InsiderCsvOptions = {}): Promise<InsiderCsvExport> {
-    const response = await this.http.send("/api/news/insider/", {
-      query: { ...insiderQuery(options), page_size: undefined, format: "csv" },
-      signal: options.signal,
-      accept: CSV_ACCEPT,
-    });
-    return parseInsiderCsv(response);
+    return this.http.send(
+      "/api/news/insider/",
+      {
+        query: { ...insiderQuery(options), page_size: undefined, format: "csv" },
+        signal: options.signal,
+        accept: CSV_ACCEPT,
+      },
+      parseInsiderCsv,
+    );
   }
 
   /** Iterate the insider feed across pages, following `next_cursor` automatically. */
@@ -304,19 +320,27 @@ export class NewsResource {
     integerRange("minBuyers", options.minBuyers, 2, 10);
     integerRange("minUsd", options.minUsd, 0);
     integerRange("pageSize", options.pageSize, 1, 50);
-    return this.http.request<InsiderClustersPage>("/api/news/insider/clusters/", {
-      query: {
-        days: options.days,
-        min_buyers: options.minBuyers,
-        min_usd: options.minUsd,
-        pattern: options.pattern,
-        symbol: options.symbol,
-        sort: options.sort,
-        cursor: options.cursor,
-        page_size: options.pageSize,
-      },
-      signal: options.signal,
-    });
+    return this.http
+      .request<InsiderClustersPage>("/api/news/insider/clusters/", {
+        query: {
+          days: options.days,
+          min_buyers: options.minBuyers,
+          min_usd: options.minUsd,
+          pattern: options.pattern,
+          symbol: options.symbol,
+          sort: options.sort,
+          cursor: options.cursor,
+          page_size: options.pageSize,
+        },
+        signal: options.signal,
+      })
+      .then((page) => {
+        checkedPage(page);
+        if (!isRecord(page.meta) || page.results.some((row) => typeof row?.ticker !== "string")) {
+          throw new AlphaAIError("Expected cluster metadata and a ticker for each result");
+        }
+        return page;
+      });
   }
 
   /**
