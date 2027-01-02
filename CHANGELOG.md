@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-02
+
 ### Changed
 - Page responses must include both `results` and `next_cursor`. Use
   `next_cursor: null` on the last published page in mocks. Malformed pages
@@ -394,5 +396,6 @@ No runtime code changed in this release.
 - Monetary fields preserved as decimal `string`s; timestamps as ISO 8601 `string`s.
 - Zero runtime dependencies (native `fetch`); dual ESM + CJS build with `.d.ts`.
 
-[Unreleased]: https://github.com/makeev/alphai-ts-sdk/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/makeev/alphai-ts-sdk/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/makeev/alphai-ts-sdk/compare/v0.13.0...v0.14.0
 [0.1.0]: https://github.com/makeev/alphai-ts-sdk/releases/tag/v0.1.0
